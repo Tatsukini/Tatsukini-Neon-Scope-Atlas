@@ -8,9 +8,9 @@
     <RootNamespace>NeonScopeAtlas</RootNamespace>
     <AssemblyName>NEON-SCOPE-ATLAS</AssemblyName>
     <ApplicationIcon>assets\app.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
-    <FileVersion>1.0.0.1224</FileVersion>
-    <InformationalVersion>1.0.0_1224</InformationalVersion>
+    <Version>1.1.0</Version>
+    <FileVersion>1.1.0.1228</FileVersion>
+    <InformationalVersion>1.1.0_1228</InformationalVersion>
     <Product>NEON//SCOPE ATLAS</Product>
     <AssemblyTitle>NEON//SCOPE ATLAS — Channel Ops</AssemblyTitle>
     <Description>NEON//SCOPE 双频道维护台 — 仓库信息、版本矩阵、同步窗口与健康检查</Description>

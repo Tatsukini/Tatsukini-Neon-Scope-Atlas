@@ -3,15 +3,15 @@
   'use strict';
 
   const CHANNELS = {
-    canary: { id: 'canary', label: 'Canary', letter: 'C', repo: 'scopeCanary', tag: 'V0.1.4_Alpha_Canary_1222_04', role: '试验频道 / 最新功能先行' },
-    stable: { id: 'stable', label: 'Stable', letter: 'S', repo: 'scopeStable', tag: 'V0.1.4_Alpha_Canary_1117_5', role: '稳定版 / 月底与最后 canary 对齐' },
+    canary: { id: 'canary', label: 'Canary', letter: 'C', repo: 'scopeCanary', role: '试验频道 / 最新功能先行' },
+    stable: { id: 'stable', label: 'Stable', letter: 'S', repo: 'scopeStable', role: '稳定版 / 月底与最后 canary 对齐' },
   };
   const ROLE_LABEL = { scope: 'NEON//SCOPE', manager: '插件管理器', api: 'Addon-API', plugin: '官方插件' };
   const ROLE_SHORT = { scope: 'SCOPE', manager: 'MANAGER', api: 'ADDON API', plugin: 'PLUGIN' };
   const ROLE_ORDER = { scope: 0, manager: 1, api: 2, plugin: 3 };
   const CHECK_ITEMS = [
     '确认 Canary 体检：无 error / 无未解释 warn',
-    '运行回归：suite 22/22 · edge 8/8 · features 5/5',
+    '运行回归：suite 22/22 · edge 8/8 · features 5/5 · studio 20/20',
     '更新 README / CHANGELOG / EXE使用说明 / PLUGIN_SPEC / RELEASE notes',
     '构建并发布本月最后一个 Canary（exe + zip，tag 指向源码提交）',
     '月底：插件管理器 R ← C 同步（版本 / API / 图标 / 协议文档）',
@@ -100,6 +100,7 @@
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const attr = esc;
+  const pluginKeys = () => Object.keys(state.data?.repos || {}).filter(key => repo(key)?.role === 'plugin');
   const repo = (k) => (state.data && state.data.repos ? state.data.repos[k] : null);
   const plugin = (r) => (r && r.files ? r.files.plugin : null);
   const core = (r) => (r && r.files ? r.files.core : null);
@@ -188,6 +189,16 @@
   }
 
   // ── health ─────────────────────────────────────────────────
+  function incompatible(p,ch) {
+    const core = repo(CHANNELS[ch].repo)?.files?.core;
+    const rules = p.compatibility || {};
+    return !p.apiVersion || Number(p.apiVersion) > (core?.hostApi || (ch==='canary'?3:1))
+      || (rules.channels && !rules.channels.includes(ch))
+      || (rules.requires || []).some(name => !core?.capabilities?.includes(name))
+      || (rules.minVersion && String(core?.version || '').localeCompare(rules.minVersion,'en',{numeric:true}) < 0)
+      || ((!rules.minVersion || rules.minVersion === core?.version) && rules.minBuild && String(core?.build || '').localeCompare(rules.minBuild,'en',{numeric:true}) < 0);
+  }
+
   function buildHealth() {
     const out = [];
     const H = (sev, title, detail, tags = []) => out.push({ sev, title, detail, tags });
@@ -203,6 +214,8 @@
       if (!r) { H('error', `${label} 仓库数据缺失`, '未能从 GitHub / 缓存读取该仓库。', [key]); continue; }
       const f = r.files || {}, cr = f.core || {}, rel = r.release, appTag = cr.versionTag || '';
       const probs = [];
+      if (cr.channelKind !== chKey || cr.releaseRepo !== r.fullName)
+        probs.push(['error',label+' 频道或更新源错误',String(cr.channelKind)+' · '+cr.releaseRepo]);
       if (!cr.version || !cr.build) probs.push(['error', `${label} 版本常量解析失败`, 'js/core.js 未找到 APP_VERSION / APP_BUILD']);
       if (!rel) probs.push(['warn', `${label} 没有 GitHub Release`, '更新器无法发现该频道版本']);
       else if (rel.tag !== appTag) probs.push(['error', `${label} 发布 tag ≠ APP_VERSION_TAG`, `release ${rel.tag} · app ${appTag}；更新器会判定不是当前版本`]);
@@ -258,40 +271,30 @@
     if (!licBad && licChecked) H('ok', '插件许可声明一致', `${licChecked} 个插件仓库的 plugin.json 与 LICENSE 匹配（C 系 AGPL / R 系 GPL）`);
 
     // selected manager / API compatibility
-    const hostApi = ch === 'canary' ? 3 : 1;
-    const mSel = state.manager === 'C' ? mc : mr;
-    const aSel = state.api === 'C' ? ac : ar;
-    if (mSel) {
-      const p = plugin(mSel) || {}, av = Number(p.apiVersion) || 0;
-      if (ch === 'canary') {
-        if (state.manager === 'R') H('warn', '管理器选择失配：R 版落后于 Canary', `R 管理器 ${p.version} / API ${av} 是稳定版旧版本；Canary 请选 C 管理器 ${plugin(mc)?.version || '?'} / API ${plugin(mc)?.apiVersion || '?'}。`, ['managerR']);
-        else H('ok', '管理器选择匹配：C ↔ Canary', `${p.version} / API ${av} ↔ 宿主 API ${hostApi}`, ['managerC']);
-      } else if (state.manager === 'C') {
-        H('warn', '管理器选择失配：C 版不能用于当前 Stable', `C ${p.version} / API ${av} 面向 Canary；Stable 1117_5 只接受 API 1 且使用内置管理器。`, ['managerC']);
-      } else {
-        H('pending', 'Stable 当前使用内置管理器', `R 管理器 ${p.version} / API ${av} 是稳定版旧版本；1117_5 只支持 API 1、使用内置插件管理；月底对齐后再启用 R ${plugin(mc)?.version || '?'} / API ${plugin(mc)?.apiVersion || '?'}。`, ['managerR']);
-      }
+    const host = core(ch === 'canary' ? c : s);
+    const hostApi = host?.hostApi || (ch === 'canary' ? 3 : 1);
+    for (const [group,variant,key] of [['管理器',state.manager,'manager'],['Addon-API',state.api,'api']]) {
+      const selected = key + variant;
+      const p = plugin(repo(selected));
+      const expected = ch === 'canary' ? 'C' : 'R';
+      if (!p || expected !== variant) H('warn',group+' 频道不匹配或清单缺失',ch+' 应使用 '+expected,[selected]);
+      else if (key === 'manager' && hostApi === 1)
+        H('pending','当前宿主使用内置管理器','外部管理器 '+variant+' 需要 API '+p.apiVersion,[selected]);
+      else H(incompatible(p,ch)?'warn':'ok', group+' '+variant+' · '+p.version,
+        '插件 API '+p.apiVersion+' / 宿主 API '+hostApi,[selected]);
     }
-    if (aSel) {
-      const p = plugin(aSel) || {}, av = Number(p.apiVersion) || 0;
-      if (ch === 'canary') {
-        if (state.api === 'R') H('warn', 'Addon-API 选择失配：R 版落后于 Canary', `R ${p.version} / API ${av} 只面向 1117_5；Canary 请选 C ${plugin(ac)?.version || '?'} / API ${plugin(ac)?.apiVersion || '?'}。`, ['apiR']);
-        else H('ok', 'Addon-API 选择匹配：C ↔ Canary', `${p.version} / API ${av}（含 analyzeAudio / timeline 包装）`, ['apiC']);
-      } else if (state.api === 'C') {
-        H('warn', 'Addon-API 选择失配：C 版不能用于当前 Stable', `C ${p.version} / API ${av} 需要 API 3；Stable 1117_5 只接受 API 1，请改用 R ${plugin(ar)?.version || '?'} / API ${plugin(ar)?.apiVersion || '?'}。`, ['apiC']);
-      } else {
-        H('ok', 'Addon-API 选择匹配：R ↔ Stable', `${p.version} / API ${av} ↔ 1117_5 的 API 1`, ['apiR']);
-      }
+    for (const key of Object.keys(state.data.repos)) {
+      const r = repo(key);
+      if (r.role === 'scope') continue;
+      const p = plugin(r);
+      if (!p) { H('warn', r.label+' 缺少清单', r.fullName, [key]); continue; }
+      const tag = r.tags?.find(t => t.name.replace(/^v/i,'') === p.version);
+      if (!tag) H('warn',r.label+' 缺少对应标签',p.version,[key]);
+      else if (tag.sha && r.mainSha && tag.sha !== r.mainSha)
+        H('info',r.label+' 分支与版本标签不同',tag.name+' · '+r.mainShort,[key]);
+      if (r.role === 'plugin' && incompatible(p, ch))
+        H('warn',r.label+' 与当前宿主不兼容','API '+p.apiVersion+' · '+(p.compatibility?.minBuild || '请检查宿主版本'),[key]);
     }
-
-    // official plugins vs host API
-    const plugKeys = ['beatGrid', 'dropTrigger', 'sectionMarkers'];
-    const badPlugins = [];
-    for (const k of plugKeys) { const r = repo(k), p = plugin(r); if (!p) continue; const av = Number(p.apiVersion) || 0; if (av > hostApi) badPlugins.push(`${r.label} ${p.version} / API ${av}`); }
-    if (badPlugins.length) H('warn', `官方插件与当前 ${ch} 宿主 API 不兼容`, `${badPlugins.join(' · ')} 声明 API 3；当前宿主 API ${hostApi}${ch === 'stable' ? '（1117_5 只接受 apiVersion 1）' : ''} → 月底 Stable 对齐后可用。`, plugKeys);
-    else H('ok', '官方插件与当前宿主匹配', 'Beat Grid / Drop Trigger / Section Markers 均为 API 3 ↔ 宿主 API 3', plugKeys);
-
-    if (s) H('info', 'Stable 源码是 1117_5 官方快照', 'APP_CHANNEL=Alpha_Canary、APP_RELEASE_REPO=Canary 与 1117_5 二进制一致；频道身份由「更新通道」选择控制，不是源码差异。', ['scopeStable']);
     if (c && c.files && c.files.core && c.files.core.managerBundled === true) H('info', 'Canary 源码 APP_ADDON_MANAGER_BUNDLED=true', '自用 / dev 构建会内置管理器；发布包用 build-native.ps1 -ForDistribution 关闭内置并改为按频道安装 C/R 管理器。', ['scopeCanary']);
     if (state.data.stale) H('warn', '数据来自缓存 / 快照', state.snapshotMode ? '当前为浏览器预览快照，不是实时 GitHub 数据。' : '本次实时刷新部分失败，显示的是上一次快照。', []);
     if (state.data.errors && state.data.errors.length) H('warn', `抓取告警 ${state.data.errors.length} 条`, state.data.errors.slice(0, 3).join(' · '), []);
@@ -327,7 +330,7 @@
     const pMan = plugin(state.manager === 'C' ? repo('managerC') : repo('managerR')) || {};
     const pApi = plugin(state.api === 'C' ? repo('apiC') : repo('apiR')) || {};
     const chMeta = CHANNELS[state.channel];
-    const hostApi = state.channel === 'canary' ? 3 : 1;
+    const hostApi = cr.hostApi || (state.channel === 'canary' ? 3 : 1);
     const tagOk = rel && rel.tag === cr.versionTag;
     const mainShort = r && r.mainShort ? r.mainShort : '—';
     return `<div class="focus panel plain">
@@ -428,16 +431,16 @@
     }
     for (const [key, label, variant, selected] of [['managerC', '插件管理器 C', 'C', state.manager === 'C'], ['managerR', '插件管理器 R', 'R', state.manager === 'R']]) {
       const r = repo(key), p = plugin(r) || {};
-      mk(key, { role: 'manager', label, sub: variant === 'C' ? 'Canary 侧 · 可加载 API 3' : 'Stable 侧 · 1117_5 旧版本', version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected, status: variant === 'C' ? ['ok', 'Canary 当前'] : ['pending', '待月底同步'], selectAs: ['manager', variant] });
+      mk(key, { role: 'manager', label, sub: variant === 'C' ? 'Canary 侧 · 可加载 API 3' : 'Stable 侧 · 正式频道', version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected, status: variant !== (ch==='canary'?'C':'R') ? ['pending','其他频道'] : incompatible(p,ch) ? ['warn','需匹配宿主'] : ['ok','匹配'], selectAs: ['manager', variant] });
     }
     for (const [key, label, variant, selected] of [['apiC', 'Addon-API C', 'C', state.api === 'C'], ['apiR', 'Addon-API R', 'R', state.api === 'R']]) {
       const r = repo(key), p = plugin(r) || {};
-      mk(key, { role: 'api', label, sub: variant === 'C' ? 'Canary 侧 · 含分析 / 时间轴包装' : 'Stable 侧 · 基础工具箱', version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected, status: variant === 'C' ? ['ok', 'Canary 当前'] : ['pending', '待月底同步'], selectAs: ['api', variant] });
+      mk(key, { role: 'api', label, sub: variant === 'C' ? 'Canary 侧 · 含分析 / 时间轴包装' : 'Stable 侧 · 基础工具箱', version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected, status: variant !== (ch==='canary'?'C':'R') ? ['pending','其他频道'] : incompatible(p,ch) ? ['warn','需匹配宿主'] : ['ok','匹配'], selectAs: ['api', variant] });
     }
-    for (const key of ['beatGrid', 'dropTrigger', 'sectionMarkers']) {
+    for (const key of pluginKeys()) {
       const r = repo(key), p = plugin(r) || {};
-      const bad = Number(p.apiVersion) > (ch === 'canary' ? 3 : 1);
-      mk(key, { role: 'plugin', label: r ? r.label : key, sub: '官方 GitHub 插件', version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected: false, status: bad ? ['warn', 'Stable 待对齐'] : ['ok', '可安装'], selectAs: null });
+      const bad = incompatible(p,ch);
+      mk(key, { role: 'plugin', label: r ? r.label : key, sub: '官方 GitHub 插件', version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected: false, status: bad ? ['warn', '需匹配宿主'] : ['ok', '可安装'], selectAs: null });
     }
     return rows;
   }
@@ -561,7 +564,7 @@
           </div>
         </div>`;
       }).join('')}
-      <div class="sync-note">${sw.isWindow ? '今天处于同步窗口：确认 canary 最后一个构建已发布后，把 R 同步到 C，并将 Stable 对齐到该 canary。' : `当前不是同步窗口：保持 R 停在稳定版侧（1117_5），不要提前同步 C 的新功能；${sw.days} 天后再执行。`}</div>
+      <div class="sync-note">${sw.isWindow ? '今天处于同步窗口：确认 canary 最后一个构建已发布后，把 R 同步到 C，并将 Stable 对齐到该 canary。' : `当前不是同步窗口：保持 R 停在稳定版侧（当前版），不要提前同步 C 的新功能；${sw.days} 天后再执行。`}</div>
     </section>`;
   }
 
@@ -589,7 +592,7 @@
     const src = !d ? '—' : state.snapshotMode ? '预览快照（snapshot.json）' : d.source === 'cache' ? '本地缓存（实时刷新失败）' : 'GitHub API';
     const token = d && d.hasToken ? `token · ${d.tokenSource || 'gh'}` : 'public API（未认证）';
     return `<footer class="footer">
-      <span>DATA <b>${esc(src)}</b></span><span class="sep"></span><span>${esc(token)}</span><span class="sep"></span><span>生成 <b>${esc(d ? dt(d.generatedAt) : '—')}</b></span><span class="sep"></span><span>AUTO <b>${state.auto ? '60s' : 'off'}</b></span><span class="sep"></span><span>APP <b>ATLAS 1.0.0_1224</b></span>
+      <span>DATA <b>${esc(src)}</b></span><span class="sep"></span><span>${esc(token)}</span><span class="sep"></span><span>生成 <b>${esc(d ? dt(d.generatedAt) : '—')}</b></span><span class="sep"></span><span>AUTO <b>${state.auto ? '60s' : 'off'}</b></span><span class="sep"></span><span>APP <b>ATLAS 1.1.0_1228</b></span>
       <span style="margin-left:auto;display:flex;gap:6px;align-items:center"><button class="btn small ghost" data-action="open-data">缓存目录</button><button class="btn small ghost" data-action="refresh">↻ 刷新</button></span>
     </footer>`;
   }
@@ -771,6 +774,6 @@
     const win = document.querySelector('.sync-window');
     if (win) win.textContent = `每月最后一天 · ${sw.full} · ${sw.isWindow ? '今天可以对齐' : '当前保持双版本分离'}`;
     const note = document.querySelector('.sync-note');
-    if (note) note.textContent = sw.isWindow ? '今天处于同步窗口：确认 canary 最后一个构建已发布后，把 R 同步到 C，并将 Stable 对齐到该 canary。' : `当前不是同步窗口：保持 R 停在稳定版侧（1117_5），不要提前同步 C 的新功能；${sw.days} 天后再执行。`;
+    if (note) note.textContent = sw.isWindow ? '今天处于同步窗口：确认 canary 最后一个构建已发布后，把 R 同步到 C，并将 Stable 对齐到该 canary。' : `当前不是同步窗口：保持 R 停在稳定版侧（当前版），不要提前同步 C 的新功能；${sw.days} 天后再执行。`;
   }, 30000);
 })();

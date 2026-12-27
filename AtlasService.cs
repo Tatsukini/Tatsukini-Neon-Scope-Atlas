@@ -36,6 +36,7 @@ public sealed class AtlasService
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private RepoDef[] _inventory = Repos;
     private readonly HttpClient _api = new() { Timeout = TimeSpan.FromSeconds(25) };
     private readonly HttpClient _raw = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly string _cachePath;
@@ -155,6 +156,8 @@ public sealed class AtlasService
         {
             actual = actual.Replace("${APP_VERSION}", version ?? "").Replace("${APP_CHANNEL}", channel ?? "").Replace("${APP_BUILD}", build ?? "");
         }
+        var api = Regex.Match(text, @"HOST_PLUGIN_API\s*=\s*(\d+)");
+        if (api.Success) o["hostApi"] = int.Parse(api.Groups[1].Value);
         o["version"] = version;
         o["channel"] = channel;
         o["build"] = build;
@@ -175,11 +178,13 @@ public sealed class AtlasService
     private static List<string> Lines(string? text, int count) =>
         string.IsNullOrEmpty(text) ? new() : text.Replace("\r", "").Split('\n').Take(count).ToList();
 
-    private async Task<(string key, Dictionary<string, object?>? snap, string? error)> FetchRepoAsync(RepoDef def, string? token)
+    private async Task<(string key, Dictionary<string, object?>? snap, string? error)> FetchRepoAsync(RepoDef def, string? token, Dictionary<string, JsonElement> listed)
     {
         try
         {
-            var infoRes = await GetJsonAsync($"https://api.github.com/repos/{def.FullName}", token);
+            (JsonElement? root, int status, string? error) infoRes = listed.TryGetValue(def.FullName, out var known)
+                ? (known, 200, null)
+                : await GetJsonAsync($"https://api.github.com/repos/{def.FullName}", token);
             if (infoRes.root is not { } info || info.ValueKind != JsonValueKind.Object)
                 return (def.Key, null, infoRes.error ?? "无法读取仓库信息");
             var branch = info.TryGetProperty("default_branch", out var db) ? db.GetString() ?? "main" : "main";
@@ -256,7 +261,15 @@ public sealed class AtlasService
                 var csprojTask = Raw("native/NeonScope.csproj");
                 await Task.WhenAll(coreTask, exeTask, csprojTask, readmeTask, licenseTask, specTask);
                 var coreText = coreTask.Result;
-                files["core"] = ParseCoreConstants(coreText);
+                var constants = ParseCoreConstants(coreText);
+                files["core"] = constants;
+                if (constants.TryGetValue("hostApi", out var host) && host is int level && level >= 3)
+                {
+                    var source = await Raw("js/plugin-compat.js") ?? "";
+                    var capMatch = Regex.Match(source, @"capabilities\s*=\s*\[([^\]]*)\]");
+                    if (capMatch.Success) constants["capabilities"] = Regex.Matches(capMatch.Groups[1].Value, @"'([^']+)'")
+                        .Select(m => m.Groups[1].Value).ToArray();
+                }
                 var readme = readmeTask.Result ?? "";
                 var badges = new Dictionary<string, object?>();
                 foreach (Match m in Regex.Matches(readme, @"badge/(canary|stable)-([A-Za-z0-9_.]+?)-[0-9a-fA-F]{6}"))
@@ -281,7 +294,7 @@ public sealed class AtlasService
                     var ptext = pluginTask.Result;
                     if (!string.IsNullOrWhiteSpace(ptext))
                     {
-                        using var pdoc = JsonDocument.Parse(ptext);
+                        using var pdoc = JsonDocument.Parse(ptext.TrimStart('\uFEFF'));
                         plugin = pdoc.RootElement.Clone();
                     }
                 }
@@ -331,7 +344,7 @@ public sealed class AtlasService
 
     public async Task<Dictionary<string, object?>> GetOverviewAsync(bool force = false)
     {
-        if (!force && _lastOverview != null && (DateTime.UtcNow - _lastAt).TotalSeconds < 20)
+        if (!force && _lastOverview != null && (DateTime.UtcNow - _lastAt).TotalSeconds < (HasToken ? 55 : 3600))
             return _lastOverview;
 
         EnsureToken();
@@ -350,16 +363,44 @@ public sealed class AtlasService
         catch { /* corrupt cache ignored */ }
 
         var sem = new SemaphoreSlim(7);
-        var tasks = Repos.Select(async def =>
+        var listed = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        var inventory = Repos.ToList();
+        string? discoveryError = null;
+        for (var page = 1; page <= 10; page++)
+        {
+            var result = await GetJsonAsync($"https://api.github.com/users/Tatsukini/repos?per_page=100&page={page}", token);
+            if (result.root is not JsonElement list || list.ValueKind != JsonValueKind.Array)
+            {
+                discoveryError = result.error ?? "插件目录读取失败";
+                foreach (var cached in _inventory.Where(p => inventory.All(r => r.Key != p.Key))) inventory.Add(cached);
+                break;
+            }
+            foreach (var entry in list.EnumerateArray())
+            {
+                var name = entry.GetProperty("name").GetString() ?? "";
+                var fullName = "Tatsukini/" + name;
+                listed[fullName] = entry;
+                if (!name.StartsWith("Tatsukini-Neon-", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("Neon-Scope-",StringComparison.OrdinalIgnoreCase)
+                    || entry.GetProperty("archived").GetBoolean() || entry.GetProperty("fork").GetBoolean()
+                    || inventory.Any(r => r.FullName.Equals(fullName,StringComparison.OrdinalIgnoreCase))) continue;
+                inventory.Add(new RepoDef {Key=name.ToLowerInvariant(),FullName=fullName,Role="plugin",
+                    Channel="shared", Label=name["Tatsukini-Neon-".Length..], InstallId=fullName});
+            }
+            if (list.GetArrayLength() < 100) break;
+        }
+        _inventory = inventory.ToArray();
+        var tasks = inventory.Select(async def =>
         {
             await sem.WaitAsync();
-            try { return await FetchRepoAsync(def, token); }
+            try { return await FetchRepoAsync(def, token, listed); }
             finally { sem.Release(); }
         }).ToList();
         var results = await Task.WhenAll(tasks);
 
         var repos = new Dictionary<string, object?>();
         var errors = new List<string>();
+        if (discoveryError != null) errors.Add(discoveryError);
         var usedCache = false;
         foreach (var (key, snap, error) in results)
         {
@@ -408,7 +449,7 @@ public sealed class AtlasService
     {
         if (!Regex.IsMatch(repoFullName, @"^Tatsukini/[A-Za-z0-9_.\-]+$")) throw new Exception("仓库名不合法");
         if (!Regex.IsMatch(gitRef, @"^[A-Za-z0-9_.\-]+$")) throw new Exception("ref 不合法");
-        var def = Repos.FirstOrDefault(r => r.FullName == repoFullName);
+        var def = _inventory.FirstOrDefault(r => r.FullName == repoFullName);
         if (def == null) throw new Exception("只支持 ATLAS 已登记的仓库");
         var result = new Dictionary<string, object?> { ["repo"] = repoFullName, ["ref"] = gitRef, ["role"] = def.Role };
         if (def.Role == "scope")
@@ -425,7 +466,7 @@ public sealed class AtlasService
             if (string.IsNullOrWhiteSpace(ptext)) throw new Exception("该 ref 下没有 plugin.json");
             try
             {
-                using var doc = JsonDocument.Parse(ptext);
+                using var doc = JsonDocument.Parse(ptext.TrimStart('\uFEFF'));
                 result["plugin"] = doc.RootElement.Clone();
             }
             catch { throw new Exception("plugin.json 不是合法 JSON"); }

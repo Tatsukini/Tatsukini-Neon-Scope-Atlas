@@ -3,7 +3,7 @@
 > 专为维护 **NEON//SCOPE** 双频道仓库而生的本地桌面应用（C# / .NET 8 WinForms + WebView2）。
 > 一屏看清 Canary / Stable、插件管理器 C/R、Addon-API C/R、官方插件与月末同步窗口；只读查看，不会自动改任何仓库。
 >
-> **版本：`v1.0.0_1224`（2026-12-24 首发）** · 仓库：[`Tatsukini/Tatsukini-Neon-Scope-Atlas`](https://github.com/Tatsukini/Tatsukini-Neon-Scope-Atlas) · 许可：MIT + NO CLAUDE (MITNC-1.0)
+> **版本：`v1.1.0_1228`（2026-12-28）** · 仓库：[`Tatsukini/Tatsukini-Neon-Scope-Atlas`](https://github.com/Tatsukini/Tatsukini-Neon-Scope-Atlas) · 许可：MIT + NO CLAUDE (MITNC-1.0)
 
 ![ATLAS 总览](docs/screenshots/atlas-overview.png)
 
@@ -14,7 +14,7 @@
 - 频道源码的 `APP_VERSION / APP_BUILD / APP_VERSION_TAG` 与 GitHub Release tag、README 徽章、EXE使用说明、PLUGIN_SPEC 是否一致；
 - Stable 的源码 / tag / Release 是否对齐到「上一个月的最后一个 Canary」；
 - 插件管理器、Addon-API 的 C/R 双版本是否保持分离、是否到了月底同步窗口；
-- 哪个插件是 API 3（只能上 Canary）、哪个是 API 1（当前 Stable 1117_5 能用）；
+- 哪个插件是 API 3（只能上 Canary）、哪个是 API 1（当前 Stable 1228_01 能用）；
 - 改 README / 许可 / 协议文档时有没有漏掉某个仓库。
 
 ATLAS 用 GitHub API + `js/core.js` / `plugin.json` / `README` / `EXE使用说明` / `PLUGIN_SPEC` / `LICENSE` 做实时对照，把这些问题直接变成「维护体检」里的通过 / 注意 / 需处理 / 待月底。
@@ -75,12 +75,12 @@ severity：`通过`（蓝）/ `注意`（粉）/ `需处理`（红）/ `待月�
 
 - **双击 `dist\NEON-SCOPE-ATLAS.exe`**（单文件，自包含 .NET 运行时；需要系统自带的 Edge WebView2 Runtime）。
 - 或双击根目录的 `启动 ATLAS.bat`。
-- 首次启动会从 GitHub 拉取 9 个仓库（约 5–10 秒）；之后缓存加速。
-- 从 GitHub 下载：Release **`v1.0.0_1224`** 的 `NEON-SCOPE-ATLAS.exe`（单文件）或 `NEON-SCOPE-ATLAS-win64.zip`（含 exe、README、LICENSE、启动脚本与截图）。
+- 首次启动会从 GitHub 拉取 核心仓库并自动发现官方插件；之后缓存加速。
+- 从 GitHub 下载：Release **`v1.1.0_1228`** 的 `NEON-SCOPE-ATLAS.exe`（单文件）或 `NEON-SCOPE-ATLAS-win64.zip`（含 exe、README、LICENSE、启动脚本与截图）。
 
-> 当前数据（2026-12-24）：Canary `6499268` / build `1222_04`；Stable `1a3dbf9` / build `1117_5`；插件管理器 C `0.1.2` / R `0.0.1`；Addon-API C `1.1.0` / R `1.0.0`；Beat Grid `1.0.0`、Drop Trigger `1.0.0`、Section Markers `1.0.1`。体检：6 通过 / 0 注意 / 0 需处理 / 2 待月底（Canary 视角）。
+> 版本信息以刷新时读取的各仓库清单、提交、标签及发行包为准。
 
-### 查看的仓库（9 个）
+### 固定仓库及自动发现的插件
 
 | 角色 | 仓库 |
 | --- | --- |
@@ -170,7 +170,7 @@ NEON-SCOPE-Atlas/
 
 ## 已知限制
 
-- GitHub 未认证 API 60 次/小时；本应用一次刷新会请求 9 个仓库（约 40+ 次），请尽量保持 `gh auth login` 或设置 `GITHUB_TOKEN`；
+- GitHub 未认证 API 60 次/小时；本应用按仓库数量请求接口，未登录时自动刷新间隔为一小时，请尽量保持 `gh auth login` 或设置 `GITHUB_TOKEN`；
 - 体检只检查结构/版本/文档一致性，不验证 exe 二进制内部（如需要可用 `--ref` 或直接下载 Release 核对）；
 - 仓库列表、角色与检查规则内置在 `AtlasService.Repos` / `web/app.js` 的 `buildHealth` 中；新增仓库需改代码；
 - 浏览器预览只读 `snapshot.json`，不能刷新 / 查 tag；
