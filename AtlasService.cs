@@ -18,6 +18,10 @@ public sealed class RepoDef
 
 public sealed class AtlasService
 {
+    public static string AppVersion => typeof(AtlasService).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+')[0] ?? "dev";
+
     public static readonly RepoDef[] Repos =
     {
         new() { Key = "scopeCanary", FullName = "Tatsukini/Tatsukini-NEON-SCOPE-Audio-Visualization-Canary", Role = "scope", Channel = "canary", Label = "NEON//SCOPE Canary", InstallId = "Tatsukini/Tatsukini-NEON-SCOPE-Audio-Visualization-Canary" },
@@ -148,6 +152,16 @@ public sealed class AtlasService
         var build = Field(text, "BUILD");
         var kind = Field(text, "CHANNEL_KIND");
         var repo = Field(text, "RELEASE_REPO");
+        // Current hosts derive both fields from APP_CHANNEL. Keep literal support for old tags.
+        if (kind == null && Regex.IsMatch(text, @"APP_CHANNEL_KIND\s*=\s*APP_CHANNEL\s*===\s*'Stable'\s*\?\s*'stable'\s*:\s*'canary'"))
+            kind = channel switch { "Stable" => "stable", "Alpha_Canary" => "canary", _ => null };
+        if (repo == null && kind is "canary" or "stable" &&
+            Regex.IsMatch(text, @"APP_RELEASE_REPO\s*=\s*RELEASE_REPOS\[APP_CHANNEL_KIND\]"))
+        {
+            var map = Regex.Match(text, @"RELEASE_REPOS\s*=\s*Object\.freeze\(\s*\{([^}]+)\}");
+            var value = Regex.Match(map.Groups[1].Value, $@"\b{kind}\s*:\s*'([^']+)'");
+            if (value.Success) repo = value.Groups[1].Value;
+        }
         var bundled = Regex.Match(text, @"APP_ADDON_MANAGER_BUNDLED\s*=\s*(true|false)");
         var tm = Regex.Match(text, @"APP_VERSION_TAG\s*=\s*`([^`]*)`");
         var template = tm.Success ? tm.Groups[1].Value : null;
@@ -249,13 +263,14 @@ public sealed class AtlasService
             }
 
             var files = new Dictionary<string, object?>();
-            var rawJobs = new List<(string path, Task<string?> task)>();
-            async Task<string?> Raw(string path) => await GetRawAsync(def.FullName, branch, path);
+            var snapshotRef = commits.FirstOrDefault()?["sha"] as string;
+            if (string.IsNullOrEmpty(snapshotRef)) snapshotRef = branch;
+            async Task<string?> Raw(string path) => await GetRawAsync(def.FullName, snapshotRef, path);
             var readmeTask = Raw("README.md");
             var licenseTask = Raw("LICENSE");
-            var specTask = Raw("PLUGIN_SPEC.md");
             if (def.Role == "scope")
             {
+                var specTask = Raw("PLUGIN_SPEC.md");
                 var coreTask = Raw("js/core.js");
                 var exeTask = Raw("EXE使用说明.txt");
                 var csprojTask = Raw("native/NeonScope.csproj");
@@ -282,7 +297,7 @@ public sealed class AtlasService
                 files["licenseKind"] = ClassifyLicense(licenseTask.Result);
                 var spec = specTask.Result ?? "";
                 files["specVersion"] = Regex.Match(spec, @"版本：\s*`?(\d+)`?").Groups[1].Value;
-                files["hasStableReadme"] = (await GetRawAsync(def.FullName, branch, "README.stable.md")) != null;
+                files["hasStableReadme"] = (await Raw("README.stable.md")) != null;
             }
             else
             {
@@ -303,9 +318,15 @@ public sealed class AtlasService
                 files["pluginText"] = pluginTask.Result;
                 files["readmeHead"] = string.Join("\n", Lines(readmeTask.Result, 80));
                 files["licenseKind"] = ClassifyLicense(licenseTask.Result);
+                if (def.Role is "manager" or "api")
+                {
+                    var header = (await Raw("index.js") ?? "").TrimStart('\uFEFF');
+                    var spdx = Regex.Match(header, @"(?m)^//\s*SPDX-License-Identifier:\s*([\w.\-+]+)");
+                    if (spdx.Success) files["entryLicense"] = spdx.Groups[1].Value;
+                }
                 if (def.Role is "manager")
                 {
-                    var spec = (await GetRawAsync(def.FullName, branch, "docs/PLUGIN_SPEC.md")) ?? "";
+                    var spec = (await Raw("docs/PLUGIN_SPEC.md")) ?? "";
                     files["specVersion"] = Regex.Match(spec, @"版本：\s*`?(\d+)`?").Groups[1].Value;
                 }
             }
@@ -431,7 +452,7 @@ public sealed class AtlasService
             ["cache"] = new Dictionary<string, object?> { ["path"] = _cachePath, ["savedAt"] = cachedAt },
             ["app"] = new Dictionary<string, object?>
             {
-                ["version"] = "1.0.0_1224",
+                ["version"] = AppVersion,
                 ["dataDir"] = _dataDir,
                 ["webView"] = "WebView2",
             },

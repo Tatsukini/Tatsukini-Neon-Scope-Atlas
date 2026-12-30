@@ -192,9 +192,9 @@
   function incompatible(p,ch) {
     const core = repo(CHANNELS[ch].repo)?.files?.core;
     const rules = p.compatibility || {};
-    return !p.apiVersion || Number(p.apiVersion) > (core?.hostApi || (ch==='canary'?3:1))
-      || (rules.channels && !rules.channels.includes(ch))
-      || (rules.requires || []).some(name => !core?.capabilities?.includes(name))
+    return ![1,2,3].includes(Number(p.apiVersion)) || Number(p.apiVersion) > (core?.hostApi || (ch==='canary'?3:1))
+      || (rules.channels && (!Array.isArray(rules.channels) || !rules.channels.includes(ch)))
+      || (rules.requires && (!Array.isArray(rules.requires) || rules.requires.some(name => !core?.capabilities?.includes(name))))
       || (rules.minVersion && String(core?.version || '').localeCompare(rules.minVersion,'en',{numeric:true}) < 0)
       || ((!rules.minVersion || rules.minVersion === core?.version) && rules.minBuild && String(core?.build || '').localeCompare(rules.minBuild,'en',{numeric:true}) < 0);
   }
@@ -208,7 +208,7 @@
 
     const scopes = [
       ['scopeCanary', 'NEON//SCOPE Canary', 'canary', 3, 'AGPL-3.0-or-later', c],
-      ['scopeStable', 'NEON//SCOPE Stable', 'stable', 1, 'GPL-3.0-or-later', s],
+      ['scopeStable', 'NEON//SCOPE Stable', 'stable', 1, s?.files?.core?.hostApi >= 3 ? 'AGPL-3.0-or-later' : 'GPL-3.0-or-later', s],
     ];
     for (const [key, label, chKey, api, lic, r] of scopes) {
       if (!r) { H('error', `${label} 仓库数据缺失`, '未能从 GitHub / 缓存读取该仓库。', [key]); continue; }
@@ -229,7 +229,7 @@
       } else probs.push(['warn', `${label} README 未找到 ${chKey} 徽章`, '无法确认文档与构建一致']);
       if (f.exeFirst && appTag && !f.exeFirst.includes(cr.build || '@@')) probs.push(['warn', `${label} EXE使用说明 首行不一致`, f.exeFirst]);
       if (f.licenseKind && f.licenseKind !== lic) probs.push(['warn', `${label} LICENSE 类型不符合频道约定`, `${f.licenseKind} · 预期 ${lic}`]);
-      if (f.specVersion && String(f.specVersion) !== String(api)) probs.push(['warn', `${label} PLUGIN_SPEC 版本不符`, `v${f.specVersion} · 预期 API ${api}`]);
+      if (f.specVersion && String(f.specVersion) !== String(cr.hostApi ?? api)) probs.push(['warn', `${label} PLUGIN_SPEC 版本不符`, `v${f.specVersion} · 预期 API ${cr.hostApi ?? api}`]);
       if (probs.length) for (const [sev, t, d] of probs) H(sev, t, d, [key]);
       else H('ok', `${label} 版本链路自洽`, `tag ${appTag} · ${cr.version} / build ${cr.build} · README / EXE / Release 资产 / 许可 / 协议 全部一致`, [key]);
 
@@ -238,7 +238,7 @@
         if (t && t.sha && t.sha !== r.mainSha) {
           const idx = (r.commits || []).findIndex((x) => x.sha === t.sha);
           H('info', `${label} main 领先发布 tag`, idx > 0
-            ? `main ${r.mainShort} 比 ${rel.tag} 多 ${idx} 个提交（文档 / 清理；发布资产仍对应 tag）`
+            ? `main ${r.mainShort} 比 ${rel.tag} 多 ${idx} 个提交，具体差异请核对提交内容`
             : `main ${r.mainShort} ≠ ${rel.tag} @ ${t.short || t.sha.slice(0, 7)}`, [key]);
         }
       }
@@ -258,17 +258,18 @@
     // license consistency (manifest vs LICENSE)
     const nonScope = [
       ['managerC', '插件管理器 C'], ['managerR', '插件管理器 R'], ['apiC', 'Addon-API C'], ['apiR', 'Addon-API R'],
-      ['beatGrid', 'Beat Grid'], ['dropTrigger', 'Drop Trigger'], ['sectionMarkers', 'Section Markers'],
+      ...pluginKeys().map(key => [key, repo(key).label]),
     ];
     let licChecked = 0, licBad = 0;
     for (const [key, label] of nonScope) {
       const r = repo(key), p = plugin(r);
       if (!r || !p) continue;
       const pl = String(p.license || ''), kind = (r.files && r.files.licenseKind) || 'unknown';
-      if (!pl || kind === 'unknown' || pl !== kind) { licBad++; H('warn', `${label} 许可声明不一致`, `plugin.json=${pl || '无'} · LICENSE=${kind}`, [key]); }
+      const sourceLicense = r.files?.entryLicense;
+      if (!pl || kind === 'unknown' || pl !== kind || (sourceLicense && sourceLicense !== kind)) { licBad++; H('warn', `${label} 许可声明不一致`, `plugin.json=${pl || '无'} · LICENSE=${kind} · 入口 SPDX=${sourceLicense || '未读取'}`, [key]); }
       else licChecked++;
     }
-    if (!licBad && licChecked) H('ok', '插件许可声明一致', `${licChecked} 个插件仓库的 plugin.json 与 LICENSE 匹配（C 系 AGPL / R 系 GPL）`);
+    if (!licBad && licChecked) H('ok', '插件许可声明一致', `${licChecked} 个插件仓库的 plugin.json 与 LICENSE 匹配`);
 
     // selected manager / API compatibility
     const host = core(ch === 'canary' ? c : s);
@@ -435,7 +436,7 @@
     }
     for (const [key, label, variant, selected] of [['apiC', 'Addon-API C', 'C', state.api === 'C'], ['apiR', 'Addon-API R', 'R', state.api === 'R']]) {
       const r = repo(key), p = plugin(r) || {};
-      mk(key, { role: 'api', label, sub: variant === 'C' ? 'Canary 侧 · 含分析 / 时间轴包装' : 'Stable 侧 · 基础工具箱', version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected, status: variant !== (ch==='canary'?'C':'R') ? ['pending','其他频道'] : incompatible(p,ch) ? ['warn','需匹配宿主'] : ['ok','匹配'], selectAs: ['api', variant] });
+      mk(key, { role: 'api', label, sub: (variant === 'C' ? 'Canary' : 'Stable') + (Number(p.apiVersion) >= 3 ? ' · 含分析 / 时间轴包装' : ' · 基础工具箱'), version: p.version || '—', api: p.apiVersion != null ? 'API ' + p.apiVersion : '—', tag: topTag(r), license: (r && r.files && r.files.licenseKind) || p.license || '—', selected, status: variant !== (ch==='canary'?'C':'R') ? ['pending','其他频道'] : incompatible(p,ch) ? ['warn','需匹配宿主'] : ['ok','匹配'], selectAs: ['api', variant] });
     }
     for (const key of pluginKeys()) {
       const r = repo(key), p = plugin(r) || {};
@@ -592,7 +593,7 @@
     const src = !d ? '—' : state.snapshotMode ? '预览快照（snapshot.json）' : d.source === 'cache' ? '本地缓存（实时刷新失败）' : 'GitHub API';
     const token = d && d.hasToken ? `token · ${d.tokenSource || 'gh'}` : 'public API（未认证）';
     return `<footer class="footer">
-      <span>DATA <b>${esc(src)}</b></span><span class="sep"></span><span>${esc(token)}</span><span class="sep"></span><span>生成 <b>${esc(d ? dt(d.generatedAt) : '—')}</b></span><span class="sep"></span><span>AUTO <b>${state.auto ? '60s' : 'off'}</b></span><span class="sep"></span><span>APP <b>ATLAS 1.1.0_1228</b></span>
+      <span>DATA <b>${esc(src)}</b></span><span class="sep"></span><span>${esc(token)}</span><span class="sep"></span><span>生成 <b>${esc(d ? dt(d.generatedAt) : '—')}</b></span><span class="sep"></span><span>AUTO <b>${state.auto ? '60s' : 'off'}</b></span><span class="sep"></span><span>APP <b>ATLAS ${esc(d?.app?.version || '—')}</b></span>
       <span style="margin-left:auto;display:flex;gap:6px;align-items:center"><button class="btn small ghost" data-action="open-data">缓存目录</button><button class="btn small ghost" data-action="refresh">↻ 刷新</button></span>
     </footer>`;
   }

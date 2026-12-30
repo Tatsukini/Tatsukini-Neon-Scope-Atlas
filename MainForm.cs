@@ -240,7 +240,7 @@ public sealed class MainForm : Form
                     break;
                 }
                 case "ping":
-                    data = new Dictionary<string, object?> { ["pong"] = true, ["version"] = "1.0.0_1224" };
+                    data = new Dictionary<string, object?> { ["pong"] = true, ["version"] = AtlasService.AppVersion };
                     break;
                 default:
                     throw new Exception($"未知操作：{action}");

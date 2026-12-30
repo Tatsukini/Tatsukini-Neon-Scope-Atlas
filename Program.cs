@@ -14,7 +14,14 @@ internal static class Program
             var outPath = dumpIndex + 1 < args.Length ? args[dumpIndex + 1] : "snapshot.json";
             var data = new AtlasService().GetOverviewAsync(true).GetAwaiter().GetResult();
             var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, WriteIndented = false });
-            File.WriteAllText(outPath, json, new System.Text.UTF8Encoding(false));
+            var snapshot = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+            snapshot["source"] = "snapshot";
+            snapshot["stale"] = true;
+            snapshot["hasToken"] = false;
+            snapshot["tokenSource"] = "none";
+            snapshot.AsObject().Remove("cache");
+            snapshot["app"]?.AsObject().Remove("dataDir");
+            File.WriteAllText(outPath, snapshot.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), new System.Text.UTF8Encoding(false));
             return 0;
         }
         var refIndex = Array.IndexOf(args, "--ref");
