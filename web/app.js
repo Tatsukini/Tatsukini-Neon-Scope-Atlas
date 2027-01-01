@@ -189,10 +189,21 @@
   }
 
   // ── health ─────────────────────────────────────────────────
+  // Channel-specific patches may differ even after host API alignment.
+  function pairState(c, r) {
+    if (!c.version || !r.version || !Number(c.apiVersion) || !Number(r.apiVersion)) return '缺少版本信息';
+    if (Number(c.apiVersion) !== Number(r.apiVersion)) return 'API 待对齐';
+    return c.version === r.version ? '已同步' : 'API 一致，版本独立';
+  }
+  function expectedApi(ch, cr) {
+    if (ch === 'canary') return 3;
+    if (cr?.version) return cr.version.localeCompare('0.2.0','en',{numeric:true}) >= 0 ? 3 : 1;
+    return cr?.hostApi || 1;
+  }
   function incompatible(p,ch) {
     const core = repo(CHANNELS[ch].repo)?.files?.core;
     const rules = p.compatibility || {};
-    return ![1,2,3].includes(Number(p.apiVersion)) || Number(p.apiVersion) > (core?.hostApi || (ch==='canary'?3:1))
+    return ![1,2,3].includes(Number(p.apiVersion)) || Number(p.apiVersion) > (core?.hostApi || expectedApi(ch,core))
       || (rules.channels && (!Array.isArray(rules.channels) || !rules.channels.includes(ch)))
       || (rules.requires && (!Array.isArray(rules.requires) || rules.requires.some(name => !core?.capabilities?.includes(name))))
       || (rules.minVersion && String(core?.version || '').localeCompare(rules.minVersion,'en',{numeric:true}) < 0)
@@ -208,12 +219,13 @@
 
     const scopes = [
       ['scopeCanary', 'NEON//SCOPE Canary', 'canary', 3, 'AGPL-3.0-or-later', c],
-      ['scopeStable', 'NEON//SCOPE Stable', 'stable', 1, s?.files?.core?.hostApi >= 3 ? 'AGPL-3.0-or-later' : 'GPL-3.0-or-later', s],
+      ['scopeStable', 'NEON//SCOPE Stable', 'stable', expectedApi('stable', core(s)), expectedApi('stable', core(s)) >= 3 ? 'AGPL-3.0-or-later' : 'GPL-3.0-or-later', s],
     ];
     for (const [key, label, chKey, api, lic, r] of scopes) {
       if (!r) { H('error', `${label} 仓库数据缺失`, '未能从 GitHub / 缓存读取该仓库。', [key]); continue; }
       const f = r.files || {}, cr = f.core || {}, rel = r.release, appTag = cr.versionTag || '';
       const probs = [];
+      if (cr.hostApi && cr.hostApi !== api) probs.push(['warn',label+' 宿主 API 与版本不符','API '+cr.hostApi+' · 预期 API '+api]);
       if (cr.channelKind !== chKey || cr.releaseRepo !== r.fullName)
         probs.push(['error',label+' 频道或更新源错误',String(cr.channelKind)+' · '+cr.releaseRepo]);
       if (!cr.version || !cr.build) probs.push(['error', `${label} 版本常量解析失败`, 'js/core.js 未找到 APP_VERSION / APP_BUILD']);
@@ -248,9 +260,9 @@
     const pair = (cRepo, rRepo, label, keyC, keyR) => {
       if (!cRepo || !rRepo) return;
       const cp = plugin(cRepo) || {}, rp = plugin(rRepo) || {};
-      const same = cp.version === rp.version && Number(cp.apiVersion) === Number(rp.apiVersion);
-      if (same) H('ok', `${label} C/R 已同步`, `${cp.version} / API ${cp.apiVersion}`, [keyC, keyR]);
-      else H('pending', `${label} C/R 月度差异（等待月底同步）`, `C ${cp.version || '?'} / API ${cp.apiVersion || '?'} → R ${rp.version || '?'} / API ${rp.apiVersion || '?'}。按规则：平时强分离，月底由 C 向 R 对齐；当前保持差异是预期状态。`, [keyC, keyR]);
+      const status = pairState(cp,rp);
+      const severity = status === '已同步' ? 'ok' : status === 'API 一致，版本独立' ? 'info' : 'pending';
+      H(severity, label+' C/R · '+status, 'C '+(cp.version || '?')+' / API '+(cp.apiVersion || '?')+' · R '+(rp.version || '?')+' / API '+(rp.apiVersion || '?'), [keyC,keyR]);
     };
     pair(mc, mr, '插件管理器', 'managerC', 'managerR');
     pair(ac, ar, 'Addon-API', 'apiC', 'apiR');
@@ -273,7 +285,7 @@
 
     // selected manager / API compatibility
     const host = core(ch === 'canary' ? c : s);
-    const hostApi = host?.hostApi || (ch === 'canary' ? 3 : 1);
+    const hostApi = host?.hostApi || expectedApi(ch,host);
     for (const [group,variant,key] of [['管理器',state.manager,'manager'],['Addon-API',state.api,'api']]) {
       const selected = key + variant;
       const p = plugin(repo(selected));
@@ -331,7 +343,7 @@
     const pMan = plugin(state.manager === 'C' ? repo('managerC') : repo('managerR')) || {};
     const pApi = plugin(state.api === 'C' ? repo('apiC') : repo('apiR')) || {};
     const chMeta = CHANNELS[state.channel];
-    const hostApi = cr.hostApi || (state.channel === 'canary' ? 3 : 1);
+    const hostApi = cr.hostApi || expectedApi(state.channel,cr);
     const tagOk = rel && rel.tag === cr.versionTag;
     const mainShort = r && r.mainShort ? r.mainShort : '—';
     return `<div class="focus panel plain">
@@ -406,7 +418,7 @@
         <div class="metric ok"><span class="n">${counts.ok}</span><span class="l">PASS / 通过</span></div>
         <div class="metric warn"><span class="n">${counts.warn}</span><span class="l">ATTENTION / 注意</span></div>
         <div class="metric error"><span class="n">${counts.error}</span><span class="l">ACTION / 需处理</span></div>
-        <div class="metric pending"><span class="n">${counts.pending}</span><span class="l">PENDING / 待月底</span></div>
+        <div class="metric pending"><span class="n">${counts.pending}</span><span class="l">PENDING / 待核对</span></div>
       </div>
       <div class="health-list">${items.length ? items.map((it) => `<div class="health-item ${it.sev}">
         <span class="h-ico">${sevIcon[it.sev] || 'i'}</span>
@@ -552,12 +564,12 @@
       <div class="sec-head"><span class="sec-index">07</span><span class="sec-title">月末同步窗口</span><span class="sec-en">MONTH-END SYNC</span></div>
       <div class="sync-count"><span class="sync-days">${sw.isWindow ? 'NOW' : sw.days}</span><span class="sync-unit">${sw.isWindow ? '同步窗口已开启' : 'DAYS UNTIL SYNC WINDOW'}</span></div>
       <div class="sync-window">每月最后一天 · ${esc(sw.full)} · ${sw.isWindow ? '今天可以对齐' : '当前保持双版本分离'}</div>
-      <div class="sync-rule"><b>更新规则：</b>平时 Canary / Stable 强分离；每月底由 C 向 R 对齐。NEON//SCOPE、插件管理器、Addon-API 同一逻辑：<b>本月最后一个 canary = 本月正式版</b>；Stable 向上对齐 canary，canary 不向下兼容。</div>
+      <div class="sync-rule"><b>更新规则：</b>平时 Canary / Stable 强分离；月底核对宿主功能与插件 API。C/R 可独立发布修复，API 版本一致不代表实现完全相同。</div>
       ${pairs.map(([label, ck, rk]) => {
         const cp = plugin(repo(ck)) || {}, rp = plugin(repo(rk)) || {};
-        const same = cp.version === rp.version && Number(cp.apiVersion) === Number(rp.apiVersion);
+        const status = pairState(cp,rp); const same = status === '已同步' || status === 'API 一致，版本独立';
         return `<div class="sync-pair">
-          <div class="sync-pair-top"><b>${label}</b><span class="pill ${same ? 'ok' : 'pending'}">${same ? '已同步' : '待月底同步'}</span></div>
+          <div class="sync-pair-top"><b>${label}</b><span class="pill ${same ? 'ok' : 'pending'}">${status}</span></div>
           <div class="sync-rail">
             <div class="sync-node c"><div class="ch">C · CANARY</div><div class="val">${esc(cp.version || '—')} <span class="sub">/ API ${esc(cp.apiVersion ?? '—')}</span></div></div>
             <div class="sync-arrow">→</div>

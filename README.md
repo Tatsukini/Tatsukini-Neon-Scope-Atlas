@@ -3,7 +3,7 @@
 > 专为维护 **NEON//SCOPE** 双频道仓库而生的本地桌面应用（C# / .NET 8 WinForms + WebView2）。
 > 一屏看清 Canary / Stable、插件管理器 C/R、Addon-API C/R、官方插件与月末同步窗口；只读查看，不会自动改任何仓库。
 >
-> **版本：`v1.1.0_1228`（2026-12-28）** · 仓库：[`Tatsukini/Tatsukini-Neon-Scope-Atlas`](https://github.com/Tatsukini/Tatsukini-Neon-Scope-Atlas) · 许可：MIT + NO CLAUDE (MITNC-1.0)
+> **版本：`v1.1.1_0101`（2027-01-01）** · 仓库：[`Tatsukini/Tatsukini-Neon-Scope-Atlas`](https://github.com/Tatsukini/Tatsukini-Neon-Scope-Atlas) · 许可：MIT + NO CLAUDE (MITNC-1.0)
 
 ![ATLAS 总览](docs/screenshots/atlas-overview.png)
 
@@ -14,18 +14,18 @@
 - 频道源码的 `APP_VERSION / APP_BUILD / APP_VERSION_TAG` 与 GitHub Release tag、README 徽章、EXE使用说明、PLUGIN_SPEC 是否一致；
 - Stable 的源码 / tag / Release 是否对齐到「上一个月的最后一个 Canary」；
 - 插件管理器、Addon-API 的 C/R 双版本是否保持分离、是否到了月底同步窗口；
-- 哪个插件是 API 3（只能上 Canary）、哪个是 API 1（当前 Stable 1228_01 能用）；
+- 两个频道自 0.2.0 起均支持 API 3，插件仍需满足频道、版本和能力要求；
 - 改 README / 许可 / 协议文档时有没有漏掉某个仓库。
 
-ATLAS 用 GitHub API + `js/core.js` / `plugin.json` / `README` / `EXE使用说明` / `PLUGIN_SPEC` / `LICENSE` 做实时对照，把这些问题直接变成「维护体检」里的通过 / 注意 / 需处理 / 待月底。
+ATLAS 用 GitHub API + `js/core.js` / `plugin.json` / `README` / `EXE使用说明` / `PLUGIN_SPEC` / `LICENSE` 做实时对照，把这些问题直接变成「维护体检」里的通过 / 注意 / 需处理 / 待核对。
 
 ## 功能
 
 ### 观察对象（三个独立选择器）
 
 - **频道**：`Canary` / `Stable`（顶部 C/S 切换）
-- **插件管理器**：`C`（Canary，当前 0.1.2 / API 3）/ `R`（Stable，当前 0.0.1 / API 2）
-- **Addon-API**：`C`（Canary，1.1.0 / API 3）/ `R`（Stable，1.0.0 / API 1）
+- **插件管理器**：`C`（Canary，0.1.3 / API 3）/ `R`（Stable，0.1.4 / API 3）
+- **Addon-API**：`C`（Canary，1.2.2 / API 3）/ `R`（Stable，1.2.3 / API 3）
 
 切换频道时默认把管理器和 Addon-API 一起切到对应频道；也可以手动选另一侧做**跨频道对比/排查**，此时体检会明确提示「观察组合不匹配」，但不会改任何仓库。观察选择保存在本机，只影响视图。
 
@@ -37,12 +37,12 @@ ATLAS 用 GitHub API + `js/core.js` / `plugin.json` / `README` / `EXE使用说�
 
 - 频道版本链路：`APP_VERSION_TAG` ↔ GitHub Release tag ↔ README 徽章 ↔ EXE使用说明首行 ↔ Release 资产（exe + zip）↔ LICENSE 类型 ↔ PLUGIN_SPEC 版本；
 - `main` 与发布 tag 的关系（领先提交数、同一提交或非同一提交）；
-- 插件管理器 / Addon-API 的 C↔R 月度差异（`待月底同步` 是预期状态，不是错误）；
+- 插件管理器 / Addon-API 的 C↔R 月度差异（`API 同步与独立补丁` 是预期状态，不是错误）；
 - 所选管理器 / Addon-API / 官方插件与当前频道宿主 API 的兼容性（跨频道失配会变成粉色「注意」）；
 - `plugin.json` 许可 与 `LICENSE` 文件类型一致性（AGPL / GPL；正文里的 “GNU Affero” 引用不会误判）；
 - 数据来源 / 缓存 / 抓取告警。
 
-severity：`通过`（蓝）/ `注意`（粉）/ `需处理`（红）/ `待月底`（紫）/ `提示`（灰）。
+severity：`通过`（蓝）/ `注意`（粉）/ `需处理`（红）/ `待核对`（紫）/ `提示`（灰）。
 
 ### 版本矩阵 · 仓库档案
 
@@ -55,7 +55,7 @@ severity：`通过`（蓝）/ `注意`（粉）/ `需处理`（红）/ `待月�
 ### 月末同步窗口
 
 - 自动计算距月底天数 / 是否已进入同步窗口（每月最后一天，按本机时区）；
-- 显示 C → R 的版本 / API 对照、`待月底同步` 状态；
+- 显示 C → R 的版本 / API 对照、`API 同步与独立补丁` 状态；
 - 规则说明与「当前应保持分离 / 今天可对齐」提示；
 - **月底维护清单**：8 项可勾选流程（体检、回归、文档、构建发布、R 管理器同步、R Addon-API 同步、Stable 对齐、资产核对），按月份保存在本机；
 - **维护便签**：自由文本，自动保存到本机。
@@ -76,7 +76,7 @@ severity：`通过`（蓝）/ `注意`（粉）/ `需处理`（红）/ `待月�
 - **双击 `dist\NEON-SCOPE-ATLAS.exe`**（单文件，自包含 .NET 运行时；需要系统自带的 Edge WebView2 Runtime）。
 - 或双击根目录的 `启动 ATLAS.bat`。
 - 首次启动会从 GitHub 拉取 核心仓库并自动发现官方插件；之后缓存加速。
-- 从 GitHub 下载：Release **`v1.1.0_1228`** 的 `NEON-SCOPE-ATLAS.exe`（单文件）或 `NEON-SCOPE-ATLAS-win64.zip`（含 exe、README、LICENSE、启动脚本与截图）。
+- 从 GitHub 下载：已发布的 Release 的 `NEON-SCOPE-ATLAS.exe`（单文件）或 `NEON-SCOPE-ATLAS-win64.zip`（含 exe、README、LICENSE、启动脚本与截图）。
 
 > 版本信息以刷新时读取的各仓库清单、提交、标签及发行包为准。
 
@@ -165,7 +165,7 @@ NEON-SCOPE-Atlas/
 - 平时 Canary / Stable 各自独立，C/R 插件管理器与 C/R Addon-API 也各自独立；
 - 每月底：对 Canary 做保护性更新（修 bug / 补文档）→ 发布本月最后一个 Canary → 该 Canary 即本月正式版；Stable 向上对齐它；插件管理器 R 与 Addon-API R 同步到各自的 C 版本；
 - 只有「更新通道」选择能在 Canary / Stable 之间切换，不混用频道版本；
-- **不要提前同步 R**（`待月底同步` 是正常状态）；Canary 不向下兼容旧 Stable；
+- **不要提前同步 R**（`API 同步与独立补丁` 是正常状态）；Canary 不向下兼容旧 Stable；
 - 维护清单里第 5–7 项就是月底三件套：R 管理器同步、R Addon-API 同步、Stable 对齐。
 
 ## 已知限制

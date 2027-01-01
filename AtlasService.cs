@@ -154,7 +154,7 @@ public sealed class AtlasService
         var repo = Field(text, "RELEASE_REPO");
         // Current hosts derive both fields from APP_CHANNEL. Keep literal support for old tags.
         if (kind == null && Regex.IsMatch(text, @"APP_CHANNEL_KIND\s*=\s*APP_CHANNEL\s*===\s*'Stable'\s*\?\s*'stable'\s*:\s*'canary'"))
-            kind = channel switch { "Stable" => "stable", "Alpha_Canary" => "canary", _ => null };
+            kind = channel switch { "Stable" => "stable", "Alpha_Canary" or "Canary" => "canary", _ => null };
         if (repo == null && kind is "canary" or "stable" &&
             Regex.IsMatch(text, @"APP_RELEASE_REPO\s*=\s*RELEASE_REPOS\[APP_CHANNEL_KIND\]"))
         {
